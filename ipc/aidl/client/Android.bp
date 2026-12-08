@@ -1,5 +1,5 @@
 cc_library_shared {
-    name: "libpalclient_aidl",
+    name: "libpalclient",
     owner: "qti",
     vendor: true,
 
