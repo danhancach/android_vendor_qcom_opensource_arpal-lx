@@ -57,6 +57,7 @@ extern "C" {
 #define MIXER_PATH_MAX_LENGTH 100
 #define PAL_MAX_CHANNELS_SUPPORTED 64
 #define MAX_KEYWORD_SUPPORTED 8
+#define PAL_MAX_LATENCY_MODES 8
 
 #define PAL_VERSION "1.0"
 
@@ -93,6 +94,7 @@ typedef enum {
     PAL_AUDIO_FMT_PCM_S24_3LE = 0x15,       /**<24 bit packed little endian PCM*/
     PAL_AUDIO_FMT_PCM_S24_LE = 0x16,        /**<24bit in 32bit word (LSB aligned) little endian PCM*/
     PAL_AUDIO_FMT_PCM_S32_LE = 0x17,        /**< 32bit little endian PCM*/
+    PAL_AUDIO_FMT_OPUS = 0x18,
     PAL_AUDIO_FMT_NON_PCM = 0xE0000000,     /* Internal Constant used for Non PCM format identification */
     PAL_AUDIO_FMT_COMPRESSED_RANGE_BEGIN = 0xF0000000,  /* Reserved for beginning of compressed codecs */
     PAL_AUDIO_FMT_COMPRESSED_EXTENDED_RANGE_BEGIN   = 0xF0000F00,  /* Reserved for beginning of 3rd party codecs */
@@ -132,7 +134,8 @@ static const std::map<std::string, pal_audio_fmt_t> PalAudioFormatMap
     { "AMR_WB_PLUS", PAL_AUDIO_FMT_AMR_WB_PLUS},
     { "EVRC", PAL_AUDIO_FMT_EVRC},
     { "G711", PAL_AUDIO_FMT_G711},
-    { "QCELP", PAL_AUDIO_FMT_QCELP}
+    { "QCELP", PAL_AUDIO_FMT_QCELP},
+    { "OPUS", PAL_AUDIO_FMT_OPUS}
 
 };
 #endif
@@ -410,6 +413,9 @@ typedef enum {
     PAL_DEVICE_OUT_ULTRASOUND_DEDICATED = 21,
     PAL_DEVICE_OUT_BLUETOOTH_BLE = 22,
     PAL_DEVICE_OUT_BLUETOOTH_BLE_BROADCAST = 23,
+    // Dat ID ngoai dai 0..IN_MAX de khong dich so cac enum goc cua kalama
+    PAL_DEVICE_OUT_DUMMY = 100,
+    PAL_DEVICE_OUT_RECORD_PROXY = 101,
     // Add new OUT devices here, increment MAX and MIN below when you do so
     PAL_DEVICE_OUT_MAX = 24,
     //INPUT DEVICES
@@ -439,6 +445,8 @@ typedef enum {
     PAL_DEVICE_IN_BLUETOOTH_BLE = PAL_DEVICE_IN_MIN + 23,
     PAL_DEVICE_IN_CPS_FEEDBACK = PAL_DEVICE_IN_MIN + 24,
     PAL_DEVICE_IN_CPS2_FEEDBACK = PAL_DEVICE_IN_MIN + 25,
+    PAL_DEVICE_IN_DUMMY = 102,
+    PAL_DEVICE_IN_RECORD_PROXY = 103,
     // Add new IN devices here, increment MAX and MIN below when you do so
     PAL_DEVICE_IN_MAX = PAL_DEVICE_IN_MIN + 26,
 } pal_device_id_t;
@@ -465,6 +473,7 @@ typedef enum {
     PAL_STREAM_PROXY_TX_VISUALIZER,
     PAL_STREAM_PROXY_TX_WFD,
     PAL_STREAM_PROXY_TX_TELEPHONY_RX,
+    PAL_STREAM_PROXY_RX_WFD,
 } pal_stream_proxy_tx_type_t;
 
 typedef enum {
@@ -524,6 +533,10 @@ static const std::map<std::string, pal_device_id_t> deviceIdLUT {
     {std::string{ "PAL_DEVICE_IN_HAPTICS_VI_FEEDBACK" },   PAL_DEVICE_IN_HAPTICS_VI_FEEDBACK},
     {std::string{ "PAL_DEVICE_IN_CPS_FEEDBACK" },          PAL_DEVICE_IN_CPS_FEEDBACK},
     {std::string{ "PAL_DEVICE_IN_CPS2_FEEDBACK" },          PAL_DEVICE_IN_CPS2_FEEDBACK},
+    {std::string{ "PAL_DEVICE_OUT_DUMMY" },                PAL_DEVICE_OUT_DUMMY},
+    {std::string{ "PAL_DEVICE_OUT_RECORD_PROXY" },         PAL_DEVICE_OUT_RECORD_PROXY},
+    {std::string{ "PAL_DEVICE_IN_DUMMY" },                 PAL_DEVICE_IN_DUMMY},
+    {std::string{ "PAL_DEVICE_IN_RECORD_PROXY" },          PAL_DEVICE_IN_RECORD_PROXY},
 };
 
 //reverse mapping
@@ -577,7 +590,11 @@ static const std::map<uint32_t, std::string> deviceNameLUT {
     {PAL_DEVICE_IN_ECHO_REF,              std::string{"PAL_DEVICE_IN_ECHO_REF"}},
     {PAL_DEVICE_IN_HAPTICS_VI_FEEDBACK,   std::string{"PAL_DEVICE_IN_HAPTICS_VI_FEEDBACK"}},
     {PAL_DEVICE_IN_CPS_FEEDBACK,          std::string{"PAL_DEVICE_IN_CPS_FEEDBACK"}},
-    {PAL_DEVICE_IN_CPS2_FEEDBACK,          std::string{"PAL_DEVICE_IN_CPS2_FEEDBACK"}}
+    {PAL_DEVICE_IN_CPS2_FEEDBACK,          std::string{"PAL_DEVICE_IN_CPS2_FEEDBACK"}},
+    {PAL_DEVICE_OUT_DUMMY,                std::string{"PAL_DEVICE_OUT_DUMMY"}},
+    {PAL_DEVICE_OUT_RECORD_PROXY,         std::string{"PAL_DEVICE_OUT_RECORD_PROXY"}},
+    {PAL_DEVICE_IN_DUMMY,                 std::string{"PAL_DEVICE_IN_DUMMY"}},
+    {PAL_DEVICE_IN_RECORD_PROXY,          std::string{"PAL_DEVICE_IN_RECORD_PROXY"}}
 };
 
 const std::map<std::string, uint32_t> usecaseIdLUT {
@@ -969,6 +986,11 @@ typedef enum {
     PAL_PARAM_ID_ULTRASOUND_RAMPDOWN = 62,
     PAL_PARAM_ID_VOLUME_CTRL_RAMP = 63,
     PAL_PARAM_ID_ULTRASOUND_SET_GAIN = 64,
+    PAL_PARAM_ID_RECONFIG_ENCODER = 68,
+    PAL_PARAM_ID_TIMESTRETCH_PARAMS = 72,
+    PAL_PARAM_ID_LATENCY_MODE = 73,
+    PAL_PARAM_ID_PROXY_RECORD_SESSION = 74,
+    PAL_PARAM_ID_ST_CAPTURE_INFO = 75,
     PAL_PARAM_ID_LVACFS = 1001,
 } pal_param_id_type_t;
 
@@ -1045,6 +1067,25 @@ typedef struct pal_param_gain_lvl_cal {
 typedef struct pal_param_mspp_linear_gain {
     int32_t gain;
 } pal_param_mspp_linear_gain_t;
+
+/* Payload cho playback speed va pitch */
+typedef struct pal_param_playback_rate {
+    float speed;
+    float pitch;
+} pal_param_playback_rate_t;
+
+/* Payload cho PAL_PARAM_ID_ST_CAPTURE_INFO */
+typedef struct pal_param_st_capture_info {
+    int                   capture_handle;
+    pal_stream_handle_t   *pal_handle;
+} pal_param_st_capture_info_t;
+
+/* Payload cho PAL_PARAM_ID_LATENCY_MODE */
+typedef struct pal_param_latency_mode {
+    pal_device_id_t dev_id;
+    size_t          num_modes;
+    uint32_t        modes[PAL_MAX_LATENCY_MODES];
+} pal_param_latency_mode_t;
 
 
 /* Payload For ID: PAL_PARAM_ID_DEVICE_CAPABILITY
