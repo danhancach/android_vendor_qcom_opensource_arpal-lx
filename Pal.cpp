@@ -72,6 +72,9 @@
 #include "Device.h"
 #include "ResourceManager.h"
 #include "PalCommon.h"
+#ifdef SONYDSEE_EXT
+#include "SonyDseeExt.h"
+#endif
 class Stream;
 
 /**
@@ -144,6 +147,9 @@ int32_t pal_init(void)
         PAL_ERR(LOG_TAG, "ContextManager init failed, error:%d", ret);
         goto exit;
     }
+#ifdef SONYDSEE_EXT
+    sony_dsee_init();
+#endif
 
 exit:
     pal_mutex.unlock();
@@ -179,6 +185,9 @@ void pal_deinit(void)
     } catch (const std::exception& e) {
         PAL_ERR(LOG_TAG, "ResourceManager::getInstance() failed: %s", e.what());
     }
+#ifdef SONYDSEE_EXT
+    sony_dsee_deinit();
+#endif
     ri->deInitContextManager();
 
     ResourceManager::deinit();
@@ -248,6 +257,9 @@ int32_t pal_stream_open(struct pal_stream_attributes *attributes,
         goto exit;
     }
 
+#ifdef SONYDSEE_EXT
+    sony_dsee_stream_open(s, cb, cookie);
+#endif
     s->getStreamAttributes(&sAttr);
     notify_concurrent_stream(sAttr.type, sAttr.direction, true);
 
@@ -292,6 +304,9 @@ int32_t pal_stream_close(pal_stream_handle_t *stream_handle)
     rm->unlockActiveStream();
 
     s = reinterpret_cast<Stream *>(stream_handle);
+#ifdef SONYDSEE_EXT
+    sony_dsee_stream_close(s);
+#endif
     s->setCachedState(STREAM_IDLE);
     status = s->close();
 
@@ -369,6 +384,9 @@ int32_t pal_stream_start(pal_stream_handle_t *stream_handle)
         PAL_ERR(LOG_TAG, "stream start failed. status %d", status);
         goto exit;
     }
+#ifdef SONYDSEE_EXT
+    sony_dsee_stream_start(s);
+#endif
 
 exit:
     PAL_INFO(LOG_TAG, "Exit. status %d", status);
@@ -437,10 +455,30 @@ ssize_t pal_stream_write(pal_stream_handle_t *stream_handle, struct pal_buffer *
     }
     PAL_VERBOSE(LOG_TAG, "Enter. Stream handle :%pK", stream_handle);
     s =  reinterpret_cast<Stream *>(stream_handle);
-    status = s->write(buf);
-    if (status < 0) {
-        PAL_ERR(LOG_TAG, "stream write failed status %d", status);
-        return status;
+    {
+        struct pal_buffer *wrBuf = buf;
+#ifdef SONYDSEE_EXT
+        struct pal_buffer dseeBuf;
+        memset(&dseeBuf, 0, sizeof(dseeBuf));
+        bool dseeApplied = sony_dsee_stream_write(s, buf, &dseeBuf);
+        if (dseeApplied) {
+            if (dseeBuf.size == 0) {
+                PAL_VERBOSE(LOG_TAG, "Exit. status %zu", buf->size);
+                return static_cast<ssize_t>(buf->size);
+            }
+            wrBuf = &dseeBuf;
+        }
+#endif
+        status = s->write(wrBuf);
+        if (status < 0) {
+            PAL_ERR(LOG_TAG, "stream write failed status %d", status);
+            return status;
+        }
+#ifdef SONYDSEE_EXT
+        if (dseeApplied) {
+            status = static_cast<int>(buf->size);
+        }
+#endif
     }
     PAL_VERBOSE(LOG_TAG, "Exit. status %d", status);
     return status;
@@ -727,6 +765,9 @@ int32_t pal_stream_drain(pal_stream_handle_t *stream_handle, pal_drain_type_t ty
         PAL_ERR(LOG_TAG, "drain failed with status %d", status);
         return status;
     }
+#ifdef SONYDSEE_EXT
+    sony_dsee_stream_drain(s);
+#endif
 exit:
     PAL_DBG(LOG_TAG, "Exit. status %d", status);
     return status;
@@ -751,6 +792,9 @@ int32_t pal_stream_flush(pal_stream_handle_t *stream_handle)
         PAL_ERR(LOG_TAG, "flush failed with status %d", status);
         return status;
     }
+#ifdef SONYDSEE_EXT
+    sony_dsee_stream_flush(s);
+#endif
 
     PAL_DBG(LOG_TAG, "Exit. status %d", status);
     return status;
@@ -1044,6 +1088,9 @@ int32_t pal_stream_set_device(pal_stream_handle_t *stream_handle,
         PAL_ERR(LOG_TAG, "failed with status %d", status);
         goto exit;
     }
+#ifdef SONYDSEE_EXT
+    sony_dsee_stream_update_devices(s);
+#endif
 
 exit:
     rm->lockActiveStream();
@@ -1080,6 +1127,18 @@ int32_t pal_set_param(uint32_t param_id, void *param_payload,
                       size_t payload_size)
 {
     PAL_DBG(LOG_TAG, "Enter: param id %d", param_id);
+#ifdef SONYDSEE_EXT
+    /* HAL truyen &parms (str_parms**), phai deref truoc khi dung */
+    if (param_id == 1003) {
+        if (!param_payload || payload_size < sizeof(void *)) return 0;
+        void *parms = *reinterpret_cast<void **>(param_payload);
+        if (!parms) return 0;
+        return sony_dsee_set_param(parms);
+    }
+    if (param_id == 1005) {
+        return 0;
+    }
+#endif
     int status = 0;
     std::shared_ptr<ResourceManager> rm = NULL;
 
@@ -1107,6 +1166,13 @@ int32_t pal_get_param(uint32_t param_id, void **param_payload,
     rm = ResourceManager::getInstance();
 
     PAL_DBG(LOG_TAG, "Enter:");
+#ifdef SONYDSEE_EXT
+    if (param_id == 1004) {
+        if (!param_payload) return -EINVAL;
+        void **p = reinterpret_cast<void **>(param_payload);
+        return sony_dsee_get_param(p[0], p[1]);
+    }
+#endif
 
     if (rm) {
         status = rm->getParameter(param_id, param_payload, payload_size, query);

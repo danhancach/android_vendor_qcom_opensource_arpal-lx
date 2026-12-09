@@ -29,6 +29,7 @@ cc_library_shared {
         "-DACD_SM_FILEPATH=\"/vendor/etc/models/acd/\"",
         "-DADSP_SLEEP_MONITOR",
         "-DCONFIG_GSL",
+        "-DSONYDSEE_EXT",
         "-Wall",
         "-Werror",
         "-Wno-macro-redefined",
@@ -120,6 +121,7 @@ cc_library_shared {
         "utils/src/SVAInterface.cpp",
         "utils/src/VoiceUIInterface.cpp",
         "utils/src/VoiceUIPlatformInfo.cpp",
+        "utils/src/SonyDseeExt.cpp",
     ] + select(soong_config_variable("qtiaudio", "pal_oplus_speaker_protection"), {
         true: [
             "device/src/OplusSpeakerAwinic.cpp",
@@ -166,6 +168,7 @@ cc_library_shared {
         "libtinyalsa",
         "libtinycompress",
         "libutilscallstack",
+        "//vendor/sony/sm8550-common:libsonydseehxwrapper",
     ] + select(soong_config_variable("ANDROID", "target_board_platform"), {
         "kalama": ["libPeripheralStateUtils"],
         default: [],
