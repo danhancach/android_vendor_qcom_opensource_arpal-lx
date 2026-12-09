@@ -67,6 +67,12 @@ std::string g_playing_name;
 std::vector<std::string> g_pri_apps;
 std::vector<std::string> g_exc_apps;
 std::vector<std::string> g_xml_apps;
+/* Danh sach tuy bien tu SoundEnhancement (Effect Priority UI), luu ben qua reboot */
+std::vector<std::string> g_exclude_apps;   // audio_playback_effect_supported_apps_exclude_preset
+std::vector<std::string> g_user_apps;      // audio_playback_effect_supported_apps_user_registed
+bool g_app_lists_loaded = false;
+constexpr const char *kAppListFile = "/data/vendor/audio/sony_effect_apps.conf";
+constexpr const char *kAppListFallback = "/data/vendor/misc/audio/sony_effect_apps.conf";
 std::unordered_map<int32_t, CodecClientInfo> g_codec_clients;
 std::vector<DseeStream *> g_streams;
 std::atomic<uint64_t> g_invalidate_seq{0};
@@ -195,6 +201,71 @@ void parse_csv_apps(const char *csv, std::vector<std::string> &out) {
     }
 }
 
+std::string join_csv_apps(const std::vector<std::string> &list) {
+    std::string csv;
+    for (size_t i = 0; i < list.size(); ++i) {
+        if (i > 0) csv += ",";
+        csv += list[i];
+    }
+    return csv;
+}
+
+/* Dinh dang file: 2 dong "exclude=a,b,c" va "user=x,y" */
+void load_app_lists_locked() {
+    if (g_app_lists_loaded) return;
+    g_app_lists_loaded = true;
+    for (const char *path : {kAppListFile, kAppListFallback}) {
+        FILE *fp = fopen(path, "r");
+        if (!fp) continue;
+        char line[8192];
+        while (fgets(line, sizeof(line), fp)) {
+            char *nl = strchr(line, '\n');
+            if (nl) *nl = '\0';
+            if (!strncmp(line, "exclude=", 8)) {
+                parse_csv_apps(line + 8, g_exclude_apps);
+            } else if (!strncmp(line, "user=", 5)) {
+                parse_csv_apps(line + 5, g_user_apps);
+            }
+        }
+        fclose(fp);
+        ALOGI("%s: loaded exclude=%zu user=%zu", __func__,
+              g_exclude_apps.size(), g_user_apps.size());
+        return;
+    }
+}
+
+void save_app_lists_locked() {
+    char path[128];
+    snprintf(path, sizeof(path), "%s", kAppListFile);
+    FILE *fp = fopen(path, "w");
+    if (!fp) {
+        snprintf(path, sizeof(path), "%s", kAppListFallback);
+        fp = fopen(path, "w");
+    }
+    if (!fp) {
+        ALOGW("%s: khong ghi duoc %s (%d)", __func__, path, errno);
+        return;
+    }
+    fprintf(fp, "exclude=%s\nuser=%s\n",
+            join_csv_apps(g_exclude_apps).c_str(),
+            join_csv_apps(g_user_apps).c_str());
+    fclose(fp);
+}
+
+void apply_persisted_list_param(struct str_parms *parms, const char *key,
+                                std::vector<std::string> &target, char *buf, size_t buf_sz) {
+    int len = str_parms_get_str(parms, key, buf, buf_sz);
+    if (len < 0 || len >= static_cast<int>(buf_sz)) return;
+    load_app_lists_locked();
+    std::vector<std::string> next;
+    parse_csv_apps(buf, next);
+    if (next != target) {
+        target = std::move(next);
+        save_app_lists_locked();
+    }
+    ALOGI("%s: %s=%zu", __func__, key, target.size());
+}
+
 bool match_app_prefix(const std::string &name, const std::vector<std::string> &list) {
     if (name.empty()) return false;
     for (const auto &prefix : list) {
@@ -209,11 +280,16 @@ bool is_prioritized_app_locked() {
     if (property_get_bool("vendor.dsee.prioritized_for_debug", false)) {
         return true;
     }
+    load_app_lists_locked();
     if (match_app_prefix(g_playing_name, g_exc_apps)) {
         return false;
     }
+    if (match_app_prefix(g_playing_name, g_exclude_apps)) {
+        return false;
+    }
     return match_app_prefix(g_playing_name, g_pri_apps) ||
-           match_app_prefix(g_playing_name, g_xml_apps);
+           match_app_prefix(g_playing_name, g_xml_apps) ||
+           match_app_prefix(g_playing_name, g_user_apps);
 }
 
 DseeStream *find_stream_locked(Stream *s) {
@@ -513,6 +589,15 @@ int sony_dsee_set_param(void *p) {
     if (len >= 0 && len < static_cast<int>(sizeof(buf))) {
         parse_csv_apps(buf, g_exc_apps);
     }
+    apply_persisted_list_param(parms, "audio_playback_effect_supported_apps_exclude_preset",
+                               g_exclude_apps, buf, sizeof(buf));
+    apply_persisted_list_param(parms, "audio_playback_effect_supported_apps_user_registed",
+                               g_user_apps, buf, sizeof(buf));
+    len = str_parms_get_str(parms, "chk_upmix_playing_pkg_name", buf, sizeof(buf));
+    if (len > 0 && len < static_cast<int>(sizeof(buf))) {
+        /* Nguon ten package du phong khi chi co uid */
+        g_playing_name = buf;
+    }
 
     int uid = 0;
     if (str_parms_get_int(parms, "codec_client_uid", &uid) >= 0) {
@@ -553,6 +638,22 @@ int sony_dsee_get_param(void *q, void *r) {
     }
     if (str_parms_get_str(query, "360ra_upmix_headphone", val, sizeof(val)) >= 0) {
         str_parms_add_int(reply, "360ra_upmix_headphone", g_upmix_headphone);
+    }
+    if (str_parms_get_str(query, "isUpmixSupportedPkg", val, sizeof(val)) >= 0) {
+        str_parms_add_int(reply, "isUpmixSupportedPkg",
+                          is_prioritized_app_locked() ? 1 : 0);
+    }
+    if (str_parms_get_str(query, "audio_playback_effect_supported_apps_exclude_preset", val,
+                          sizeof(val)) >= 0) {
+        load_app_lists_locked();
+        str_parms_add_str(reply, "audio_playback_effect_supported_apps_exclude_preset",
+                          join_csv_apps(g_exclude_apps).c_str());
+    }
+    if (str_parms_get_str(query, "audio_playback_effect_supported_apps_user_registed", val,
+                          sizeof(val)) >= 0) {
+        load_app_lists_locked();
+        str_parms_add_str(reply, "audio_playback_effect_supported_apps_user_registed",
+                          join_csv_apps(g_user_apps).c_str());
     }
     return 0;
 }
