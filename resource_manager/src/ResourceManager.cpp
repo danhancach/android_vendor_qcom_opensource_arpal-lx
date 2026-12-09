@@ -5209,8 +5209,9 @@ void ResourceManager::HandleConcurrencyForSoundTriggerStreams(pal_stream_type_t 
     st_streams.push_back(PAL_STREAM_ACD);
     st_streams.push_back(PAL_STREAM_SENSOR_PCM_DATA);
 
+    bool st_stream_conc_en = true;
+
     for (pal_stream_type_t st_stream_type : st_streams) {
-        bool st_stream_conc_en = true;
         bool st_stream_tx_conc = false;
         bool st_stream_rx_conc = false;
 
@@ -5246,6 +5247,14 @@ void ResourceManager::HandleConcurrencyForSoundTriggerStreams(pal_stream_type_t 
                 }
             }
         }
+    }
+
+    /*
+     * Cac usecase dung ST framework dang ky onResourcesAvailable callback.
+     * Thong bao cho framework khi concurrency khong con hoat dong.
+     */
+    if (onResourceAvailCb && !st_stream_conc_en && !active) {
+        onResourceAvailCb(onResourceAvailCookie);
     }
 
     /* Reset enable counts to 0 if they are negative */
@@ -10196,6 +10205,23 @@ int ResourceManager::setParameter(uint32_t param_id, void *param_payload,
                 mResourceManagerMutex.unlock();
                 dev->setDeviceParameter(param_id, param_payload);
                 mResourceManagerMutex.lock();
+            }
+        }
+        break;
+        case PAL_PARAM_ID_RESOURCES_AVAILABLE:
+        {
+            pal_param_resources_available_t *resources_avail =
+                (pal_param_resources_available_t *)param_payload;
+            if (resources_avail) {
+                onResourceAvailCb =
+                    (SoundTriggerOnResourceAvailableCallback)resources_avail->callback;
+                onResourceAvailCookie = resources_avail->cookie;
+                PAL_VERBOSE(LOG_TAG, "setParameter onResourceAvailCb %p"
+                    " onResourceAvailCookie %llu",
+                    (void *)onResourceAvailCb, (unsigned long long)onResourceAvailCookie);
+            } else {
+                PAL_ERR(LOG_TAG, "Invalid ST resource payload");
+                status = -EINVAL;
             }
         }
         break;

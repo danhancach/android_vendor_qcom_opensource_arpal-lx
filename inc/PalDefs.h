@@ -991,6 +991,7 @@ typedef enum {
     PAL_PARAM_ID_LATENCY_MODE = 73,
     PAL_PARAM_ID_PROXY_RECORD_SESSION = 74,
     PAL_PARAM_ID_ST_CAPTURE_INFO = 75,
+    PAL_PARAM_ID_RESOURCES_AVAILABLE = 76,
     PAL_PARAM_ID_LVACFS = 1001,
 } pal_param_id_type_t;
 
@@ -1079,6 +1080,14 @@ typedef struct pal_param_st_capture_info {
     int                   capture_handle;
     pal_stream_handle_t   *pal_handle;
 } pal_param_st_capture_info_t;
+
+/* Payload cho PAL_PARAM_ID_RESOURCES_AVAILABLE
+ * Mo ta: callback va cookie de resource_manager bao khi tai nguyen ranh
+ */
+typedef struct pal_param_resources_available {
+    void*             callback;
+    uint64_t          cookie;
+} pal_param_resources_available_t;
 
 /* Payload cho PAL_PARAM_ID_LATENCY_MODE */
 typedef struct pal_param_latency_mode {

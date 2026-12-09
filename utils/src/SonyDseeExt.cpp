@@ -58,6 +58,8 @@ struct DseeStream {
 
 std::mutex g_lock;
 bool g_initialized = false;
+/* Trang thai 360 Upmix headphone: 0 = tat, 1..3 = profile (music/cinema/auto) */
+int g_upmix_headphone = 0;
 bool g_enabled = false;
 uint32_t g_user_id = 0;
 int32_t g_playing_uid = -1;
@@ -492,6 +494,11 @@ int sony_dsee_set_param(void *p) {
     if (str_parms_get_int(parms, "playing_pkg_uid", &val) >= 0) {
         g_playing_uid = val;
     }
+    if (str_parms_get_int(parms, "360ra_upmix_headphone", &val) >= 0) {
+        if (val >= 0 && val <= 3) {
+            g_upmix_headphone = val;
+        }
+    }
 
     char buf[5120] = {};
     int len = str_parms_get_str(parms, "playing_pkg_name", buf, sizeof(buf));
@@ -543,6 +550,9 @@ int sony_dsee_get_param(void *q, void *r) {
     if (str_parms_get_str(query, "is_dsee_prioritized", val, sizeof(val)) >= 0) {
         str_parms_add_int(reply, "is_dsee_prioritized",
                           is_prioritized_app_locked() ? 1 : 0);
+    }
+    if (str_parms_get_str(query, "360ra_upmix_headphone", val, sizeof(val)) >= 0) {
+        str_parms_add_int(reply, "360ra_upmix_headphone", g_upmix_headphone);
     }
     return 0;
 }

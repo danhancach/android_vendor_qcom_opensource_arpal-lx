@@ -429,6 +429,8 @@ struct deviceIn {
     bool ec_enable;
 };
 
+typedef void (*SoundTriggerOnResourceAvailableCallback)(uint64_t cookie);
+
 class ResourceManager
 {
 
@@ -475,6 +477,8 @@ private:
     void onVUIStreamDeregistered();
     int setUltrasoundGain(pal_ultrasound_gain_t gain, Stream *s);
 protected:
+    SoundTriggerOnResourceAvailableCallback onResourceAvailCb = NULL;
+    uint64_t onResourceAvailCookie;
     std::list <Stream*> mActiveStreams;
     std::list <StreamPCM*> active_streams_ll;
     std::list <StreamPCM*> active_streams_ulla;
