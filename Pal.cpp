@@ -75,6 +75,9 @@
 #ifdef SONYDSEE_EXT
 #include "SonyDseeExt.h"
 #endif
+#ifdef SONYCIRRUS_AMP_EXT
+#include "SonyCirrusAmp.h"
+#endif
 class Stream;
 
 /**
@@ -149,6 +152,10 @@ int32_t pal_init(void)
     }
 #ifdef SONYDSEE_EXT
     sony_dsee_init();
+#endif
+#ifdef SONYCIRRUS_AMP_EXT
+    /* Nap firmware DSP1 + bat boot switch de loa ngoai co tieng ngay sau boot */
+    sony_cirrus_amp_init(ri->getHwSndCard());
 #endif
 
 exit:

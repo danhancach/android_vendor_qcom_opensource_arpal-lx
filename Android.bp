@@ -30,6 +30,7 @@ cc_library_shared {
         "-DADSP_SLEEP_MONITOR",
         "-DCONFIG_GSL",
         "-DSONYDSEE_EXT",
+        "-DSONYCIRRUS_AMP_EXT",
         "-Wall",
         "-Werror",
         "-Wno-macro-redefined",
@@ -122,6 +123,7 @@ cc_library_shared {
         "utils/src/VoiceUIInterface.cpp",
         "utils/src/VoiceUIPlatformInfo.cpp",
         "utils/src/SonyDseeExt.cpp",
+        "utils/src/SonyCirrusAmp.cpp",
     ] + select(soong_config_variable("qtiaudio", "pal_oplus_speaker_protection"), {
         true: [
             "device/src/OplusSpeakerAwinic.cpp",
