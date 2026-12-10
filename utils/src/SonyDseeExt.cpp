@@ -1,6 +1,6 @@
 /*
- * Trien khai DSEE Ultimate cho QTI PAL (port toi gian tu stock Sony pdx237)
- * Luu y: khac stock o cho drain/flush chi xa noi bo wrapper, khong ghi du lieu du thua.
+ * Trang thai DSEE Ultimate va danh sach app uu tien cho QTI PAL (theo kien truc 1VII:
+ * PAL chi giu state cho policy/UI, khong xu ly DSP trong duong ghi PCM).
  */
 
 #define LOG_TAG "SonyDSEE"
@@ -9,26 +9,18 @@
 
 #ifdef SONYDSEE_EXT
 
-#include <algorithm>
-#include <atomic>
 #include <cutils/properties.h>
 #include <cutils/str_parms.h>
 #include <errno.h>
 #include <log/log.h>
 #include <mutex>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string>
 #include <string.h>
-#include <thread>
-#include <unistd.h>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
-#include "Device.h"
-#include "PalCommon.h"
-#include "PalDefs.h"
-#include "ResourceManager.h"
 #include "Stream.h"
 
 namespace {
@@ -36,8 +28,8 @@ namespace {
 constexpr const char *kXmlWhitelistPath = "/vendor/etc/audio_app_white_list.xml";
 constexpr const char *kParamFileFmt = "/data/vendor/audio/dsee_params_%u";
 constexpr const char *kParamFallbackFmt = "/data/vendor/misc/audio/dsee_params_%u";
-constexpr size_t kDseeOutBufSize = 0x3c000;
-constexpr uint32_t kDseeLatencyMs = 74;
+constexpr const char *kAppListFile = "/data/vendor/audio/sony_effect_apps.conf";
+constexpr const char *kAppListFallback = "/data/vendor/misc/audio/sony_effect_apps.conf";
 
 struct CodecClientInfo {
     uint32_t codec_format = 1;
@@ -48,12 +40,9 @@ struct DseeStream {
     Stream *stream = nullptr;
     pal_stream_callback cb = nullptr;
     uint64_t cookie = 0;
-    struct pal_stream_attributes src = {};
-    struct pal_stream_attributes dst = {};
-    struct pal_device dev = {};
-    void *handle = nullptr;
-    bool need_switch = false;
-    bool failed = false;
+    int32_t active = 0;
+    int32_t format = 0;
+    int32_t bitrate = 0;
 };
 
 std::mutex g_lock;
@@ -61,6 +50,9 @@ bool g_initialized = false;
 /* Trang thai 360 Upmix headphone: 0 = tat, 1..3 = profile (music/cinema/auto) */
 int g_upmix_headphone = 0;
 bool g_enabled = false;
+int32_t g_dsee_active = 0;
+int32_t g_dsee_format = 0;
+int32_t g_dsee_bitrate = 0;
 uint32_t g_user_id = 0;
 int32_t g_playing_uid = -1;
 std::string g_playing_name;
@@ -71,45 +63,8 @@ std::vector<std::string> g_xml_apps;
 std::vector<std::string> g_exclude_apps;   // audio_playback_effect_supported_apps_exclude_preset
 std::vector<std::string> g_user_apps;      // audio_playback_effect_supported_apps_user_registed
 bool g_app_lists_loaded = false;
-constexpr const char *kAppListFile = "/data/vendor/audio/sony_effect_apps.conf";
-constexpr const char *kAppListFallback = "/data/vendor/misc/audio/sony_effect_apps.conf";
 std::unordered_map<int32_t, CodecClientInfo> g_codec_clients;
 std::vector<DseeStream *> g_streams;
-std::atomic<uint64_t> g_invalidate_seq{0};
-
-/* Chuyen pal_audio_fmt_t sang ma dinh dang dich cua wrapper */
-int32_t map_dst_fmt(pal_audio_fmt_t fmt) {
-    switch (fmt) {
-        case PAL_AUDIO_FMT_PCM_S16_LE:
-            return 1;
-        case PAL_AUDIO_FMT_PCM_S8:
-            return 2;
-        case PAL_AUDIO_FMT_PCM_S32_LE:
-            return 3;
-        case PAL_AUDIO_FMT_PCM_S24_3LE:
-            return 4;
-        case PAL_AUDIO_FMT_PCM_S24_LE:
-            return 6;
-        default:
-            return -1;
-    }
-}
-
-uint32_t get_dsee_sample_rate(pal_device_id_t dev_id, uint32_t dev_sr) {
-    if (dev_id == PAL_DEVICE_OUT_WIRED_HEADSET ||
-        dev_id == PAL_DEVICE_OUT_WIRED_HEADPHONE) {
-        return 192000;
-    }
-    if (dev_id == PAL_DEVICE_OUT_SPEAKER) {
-        return 48000;
-    }
-    if (dev_id == PAL_DEVICE_OUT_BLUETOOTH_A2DP ||
-        dev_id == PAL_DEVICE_OUT_BLUETOOTH_BLE ||
-        dev_id == PAL_DEVICE_OUT_BLUETOOTH_BLE_BROADCAST) {
-        return (dev_sr <= 48000) ? 48000 : 96000;
-    }
-    return 0;
-}
 
 bool read_dsee_param_file(uint32_t user_id) {
     char path[128];
@@ -299,217 +254,6 @@ DseeStream *find_stream_locked(Stream *s) {
     return nullptr;
 }
 
-bool is_available_stream(Stream *s, struct pal_device *dev_out,
-                         struct pal_media_config *cfg_out) {
-    if (!s) return false;
-    struct pal_stream_attributes a = {};
-    if (s->getStreamAttributes(&a) != 0) return false;
-    if (a.direction != PAL_AUDIO_OUTPUT) return false;
-    if (a.type != PAL_STREAM_PCM_OFFLOAD || static_cast<uint32_t>(a.flags) != 0) {
-        return false;
-    }
-    if (a.out_media_config.aud_fmt_id != PAL_AUDIO_FMT_PCM_S16_LE ||
-        a.out_media_config.sample_rate > 48000 ||
-        (a.out_media_config.ch_info.channels != 1 &&
-         a.out_media_config.ch_info.channels != 2)) {
-        return false;
-    }
-
-    std::vector<std::shared_ptr<Device>> devs;
-    if (s->getAssociatedDevices(devs) != 0) return false;
-
-    int match_count = 0;
-    struct pal_device matched_dev = {};
-    for (auto &d : devs) {
-        if (!d) continue;
-        struct pal_device dattr = {};
-        if (d->getDeviceAttributes(&dattr, s) != 0) continue;
-        bool ok = false;
-        if (dattr.id == PAL_DEVICE_OUT_SPEAKER ||
-            dattr.id == PAL_DEVICE_OUT_WIRED_HEADSET ||
-            dattr.id == PAL_DEVICE_OUT_WIRED_HEADPHONE) {
-            ok = true;
-        } else if ((dattr.id == PAL_DEVICE_OUT_BLUETOOTH_A2DP ||
-                    dattr.id == PAL_DEVICE_OUT_BLUETOOTH_BLE ||
-                    dattr.id == PAL_DEVICE_OUT_BLUETOOTH_BLE_BROADCAST) &&
-                   dattr.config.sample_rate > 16000) {
-            ok = true;
-        }
-        if (ok) {
-            ++match_count;
-            matched_dev = dattr;
-        }
-    }
-    if (match_count != 1) return false;
-
-    if (dev_out) *dev_out = matched_dev;
-    if (cfg_out) *cfg_out = matched_dev.config;
-    return true;
-}
-
-void destroy_handle(DseeStream *ds) {
-    if (ds->handle) {
-        deleteSonyDseeHx(ds->handle);
-        ds->handle = nullptr;
-    }
-}
-
-void create_dsee_handle_locked(DseeStream *ds, const struct pal_device &dev) {
-    destroy_handle(ds);
-    uint32_t out_rate = get_dsee_sample_rate(dev.id, dev.config.sample_rate);
-    if (out_rate == 0) return;
-
-    uint32_t codec_fmt = 1;
-    int32_t avg_bitrate = -1;
-    auto it = g_codec_clients.find(g_playing_uid);
-    if (it != g_codec_clients.end()) {
-        codec_fmt = it->second.codec_format;
-        avg_bitrate = it->second.avg_bitrate;
-    }
-
-    if (codec_fmt < 2) avg_bitrate = -1;
-    uint32_t wrapper_codec_fmt = ((codec_fmt >> 24) == 4) ? 0x4000000u : codec_fmt;
-
-    size_t in_sz = 0, in_cnt = 0, out_sz = 0, out_cnt = 0;
-    ds->stream->getBufInfo(&in_sz, &in_cnt, &out_sz, &out_cnt);
-    uint32_t fragment_size = (out_sz > 0) ? static_cast<uint32_t>(out_sz) : 14208u;
-
-    ds->dst = ds->src;
-    ds->dst.out_media_config.sample_rate = out_rate;
-    ds->dst.out_media_config.bit_width = 32;
-    ds->dst.out_media_config.aud_fmt_id = PAL_AUDIO_FMT_PCM_S32_LE;
-    ds->dev = dev;
-
-    int32_t src_fmt = map_dst_fmt(ds->src.out_media_config.aud_fmt_id);
-    uint16_t ch = ds->src.out_media_config.ch_info.channels;
-    uint32_t in_rate = ds->src.out_media_config.sample_rate;
-    ds->handle = createSonyDseeHx(static_cast<int32_t>(in_rate),
-                                  static_cast<int32_t>(out_rate),
-                                  wrapper_codec_fmt, avg_bitrate,
-                                  fragment_size, ch, src_fmt);
-    if (!ds->handle) {
-        ALOGE("%s: createSonyDseeHx that bai (in=%u out=%u codec=0x%x br=%d frag=%u ch=%u fmt=%d)",
-              __func__, in_rate, out_rate, wrapper_codec_fmt, avg_bitrate,
-              fragment_size, ch, src_fmt);
-        ds->failed = true;
-        ds->need_switch = false;
-        return;
-    }
-    ds->failed = false;
-    ds->need_switch =
-        (memcmp(&ds->src, &ds->dst, sizeof(ds->src)) != 0);
-    ALOGI("%s: dsee_sample_rate: %u (in=%u, ch=%u, dev=%d, switch=%d)",
-          __func__, out_rate, in_rate, ch, dev.id, ds->need_switch ? 1 : 0);
-}
-
-void request_invalidate_out_track_locked() {
-    if (property_get_bool("vendor.audio.invalidate_skip", false)) {
-        return;
-    }
-    uint64_t req_id = ++g_invalidate_seq;
-    std::thread([req_id]() {
-        int32_t before_ms =
-            property_get_int32("vendor.audio.invalidate_sleep_before", 0);
-        if (before_ms > 0) usleep(static_cast<useconds_t>(before_ms) * 1000);
-
-        if (g_invalidate_seq.load() != req_id) return;
-
-        struct Target {
-            Stream *stream;
-            pal_stream_callback cb;
-            uint64_t cookie;
-        };
-        std::vector<Target> targets;
-        {
-            std::lock_guard<std::mutex> lock(g_lock);
-            for (DseeStream *ds : g_streams) {
-                if (ds->cb) {
-                    targets.push_back({ds->stream, ds->cb, ds->cookie});
-                }
-            }
-        }
-        for (const auto &t : targets) {
-            if (g_invalidate_seq.load() != req_id) return;
-            t.cb(reinterpret_cast<pal_stream_handle_t *>(t.stream),
-                 PAL_STREAM_CBK_EVENT_ERROR, nullptr, 0, t.cookie);
-        }
-
-        int32_t after_ms =
-            property_get_int32("vendor.audio.invalidate_sleep_after", 0);
-        if (after_ms > 0) usleep(static_cast<useconds_t>(after_ms) * 1000);
-        ALOGI("%s: invalidate_out_track completed req_id=%llu", __func__,
-              static_cast<unsigned long long>(req_id));
-    }).detach();
-}
-
-bool switch_stream_config(Stream *s, struct pal_stream_attributes target_attr) {
-    std::shared_ptr<ResourceManager> rm = ResourceManager::getInstance();
-    if (!rm) return false;
-
-    size_t vol_sz = sizeof(uint32_t) +
-                    sizeof(struct pal_channel_vol_kv) * PAL_MAX_CHANNELS_SUPPORTED;
-    auto *vol = static_cast<struct pal_volume_data *>(calloc(1, vol_sz));
-    auto *vol_nudge = static_cast<struct pal_volume_data *>(calloc(1, vol_sz));
-    bool has_vol = (vol && vol_nudge && s->getVolumeData(vol) == 0 &&
-                    vol->no_of_volpair > 0 &&
-                    vol->no_of_volpair <= PAL_MAX_CHANNELS_SUPPORTED);
-    if (has_vol) {
-        memcpy(vol_nudge, vol, vol_sz);
-        uint32_t n = std::min<uint32_t>(vol_nudge->no_of_volpair, 2);
-        for (uint32_t i = 0; i < n; ++i) {
-            float v = vol_nudge->volume_pair[i].vol - 0.1f;
-            vol_nudge->volume_pair[i].vol = (v > 0.0f) ? v : 0.0f;
-        }
-    }
-
-    size_t out_buf_cnt = 2;
-    size_t dummy = 0;
-    s->getBufInfo(&dummy, &dummy, &dummy, &out_buf_cnt);
-    if (out_buf_cnt == 0) out_buf_cnt = 2;
-
-    s->stop();
-    s->close();
-    s->setStreamAttributes(&target_attr);
-
-    std::vector<std::shared_ptr<Device>> devs;
-    if (s->getAssociatedDevices(devs) == 0) {
-        for (auto &dev : devs) {
-            if (!dev) continue;
-            struct pal_device dattr = {};
-            if (dev->getDeviceAttributes(&dattr, s) != 0) continue;
-            if (dattr.id == PAL_DEVICE_OUT_SPEAKER ||
-                dattr.id == PAL_DEVICE_OUT_WIRED_HEADSET ||
-                dattr.id == PAL_DEVICE_OUT_WIRED_HEADPHONE ||
-                dattr.id == PAL_DEVICE_OUT_BLUETOOTH_A2DP ||
-                dattr.id == PAL_DEVICE_OUT_BLUETOOTH_BLE ||
-                dattr.id == PAL_DEVICE_OUT_BLUETOOTH_BLE_BROADCAST) {
-                rm->getDeviceConfig(&dattr, &target_attr);
-                if (rm->updateDeviceConfig(&dev, &dattr, &target_attr)) {
-                    ALOGI("%s: Device config updated", __func__);
-                }
-            }
-        }
-    }
-
-    int32_t status = s->open();
-    if (status == 0) {
-        pal_buffer_config_t out_cfg = {};
-        out_cfg.buf_count = out_buf_cnt;
-        out_cfg.buf_size = kDseeOutBufSize;
-        out_cfg.max_metadata_size = 0;
-        s->setBufInfo(nullptr, &out_cfg);
-        status = s->start();
-    }
-    if (status == 0 && has_vol) {
-        s->setVolume(vol_nudge);
-        s->setVolume(vol);
-    }
-
-    free(vol);
-    free(vol_nudge);
-    return status == 0;
-}
-
 }  // namespace
 
 void sony_dsee_init() {
@@ -525,7 +269,6 @@ void sony_dsee_init() {
 void sony_dsee_deinit() {
     std::lock_guard<std::mutex> lock(g_lock);
     for (DseeStream *ds : g_streams) {
-        destroy_handle(ds);
         delete ds;
     }
     g_streams.clear();
@@ -544,11 +287,7 @@ int sony_dsee_set_param(void *p) {
     int val = 0;
     if (str_parms_get_int(parms, "user_switched", &val) >= 0 && val >= 0) {
         g_user_id = static_cast<uint32_t>(val);
-        bool next_state = read_dsee_param_file(g_user_id);
-        if (next_state != g_enabled) {
-            g_enabled = next_state;
-            request_invalidate_out_track_locked();
-        }
+        g_enabled = read_dsee_param_file(g_user_id);
     }
     if (str_parms_get_int(parms, "user_removed", &val) >= 0 && val >= 0) {
         remove_dsee_param_file(static_cast<uint32_t>(val));
@@ -559,13 +298,24 @@ int sony_dsee_set_param(void *p) {
             if (next_state != g_enabled) {
                 g_enabled = next_state;
                 save_dsee_param_file(g_user_id, g_enabled);
-                request_invalidate_out_track_locked();
-                ALOGI("%s: update dsee_hx_state to %d", __func__,
+                ALOGI("%s: update dsee_data->dsee_hx_state to %d", __func__,
                       g_enabled ? 1 : 0);
             }
         } else {
             ALOGE("%s: dsee_hx_state invalid state %d", __func__, val);
         }
+    }
+    if (str_parms_get_int(parms, "dsee_hx_active", &val) >= 0) {
+        g_dsee_active = val;
+        for (DseeStream *ds : g_streams) ds->active = val;
+    }
+    if (str_parms_get_int(parms, "dsee_hx_format", &val) >= 0) {
+        g_dsee_format = val;
+        for (DseeStream *ds : g_streams) ds->format = val;
+    }
+    if (str_parms_get_int(parms, "dsee_hx_bitrate", &val) >= 0) {
+        g_dsee_bitrate = val;
+        for (DseeStream *ds : g_streams) ds->bitrate = val;
     }
     if (str_parms_get_int(parms, "playing_pkg_uid", &val) >= 0) {
         g_playing_uid = val;
@@ -625,12 +375,26 @@ int sony_dsee_get_param(void *q, void *r) {
     auto *reply = static_cast<struct str_parms *>(r);
     std::lock_guard<std::mutex> lock(g_lock);
 
+    DseeStream *first = g_streams.empty() ? nullptr : g_streams.front();
+    int32_t active = first ? first->active : g_dsee_active;
+    int32_t fmt = first ? first->format : g_dsee_format;
+    int32_t br = first ? first->bitrate : g_dsee_bitrate;
+
     char val[256] = {};
     if (str_parms_get_str(query, "dsee_ultimate_supported", val, sizeof(val)) >= 0) {
         str_parms_add_int(reply, "dsee_ultimate_supported", 1);
     }
     if (str_parms_get_str(query, "dsee_hx_state", val, sizeof(val)) >= 0) {
         str_parms_add_int(reply, "dsee_hx_state", g_enabled ? 1 : 0);
+    }
+    if (str_parms_get_str(query, "dsee_hx_active", val, sizeof(val)) >= 0) {
+        str_parms_add_int(reply, "dsee_hx_active", active);
+    }
+    if (str_parms_get_str(query, "dsee_hx_format", val, sizeof(val)) >= 0) {
+        str_parms_add_int(reply, "dsee_hx_format", fmt);
+    }
+    if (str_parms_get_str(query, "dsee_hx_bitrate", val, sizeof(val)) >= 0) {
+        str_parms_add_int(reply, "dsee_hx_bitrate", br);
     }
     if (str_parms_get_str(query, "is_dsee_prioritized", val, sizeof(val)) >= 0) {
         str_parms_add_int(reply, "is_dsee_prioritized",
@@ -670,11 +434,10 @@ void sony_dsee_stream_open(Stream *s, pal_stream_callback cb, uint64_t cookie) {
     ds->stream = s;
     ds->cb = cb;
     ds->cookie = cookie;
-    ds->src = a;
-    ds->dst = a;
+    ds->active = g_dsee_active;
+    ds->format = g_dsee_format;
+    ds->bitrate = g_dsee_bitrate;
     g_streams.push_back(ds);
-    ALOGI("%s: dsee_stream_open stream=%p type=%d sr=%u", __func__, s, a.type,
-          a.out_media_config.sample_rate);
 }
 
 void sony_dsee_stream_close(Stream *s) {
@@ -682,129 +445,11 @@ void sony_dsee_stream_close(Stream *s) {
     std::lock_guard<std::mutex> lock(g_lock);
     for (auto it = g_streams.begin(); it != g_streams.end(); ++it) {
         if ((*it)->stream == s) {
-            DseeStream *ds = *it;
+            delete *it;
             g_streams.erase(it);
-            destroy_handle(ds);
-            delete ds;
-            ALOGI("%s: dsee_close stream=%p", __func__, s);
             return;
         }
     }
-}
-
-void sony_dsee_stream_start(Stream *s) {
-    if (!s) return;
-    struct pal_device dev = {};
-    struct pal_media_config cfg = {};
-    if (!is_available_stream(s, &dev, &cfg)) return;
-
-    std::lock_guard<std::mutex> lock(g_lock);
-    DseeStream *ds = find_stream_locked(s);
-    if (!ds || !g_enabled) return;
-    ALOGI("%s: dsee_stream_start stream=%p dev=%d", __func__, s, dev.id);
-    create_dsee_handle_locked(ds, dev);
-}
-
-void sony_dsee_stream_drain(Stream *s) {
-    if (!s) return;
-    std::lock_guard<std::mutex> lock(g_lock);
-    DseeStream *ds = find_stream_locked(s);
-    if (!ds || !ds->handle) return;
-    void *o = nullptr;
-    size_t o_len = 0;
-    drainSonyDseeHx(ds->handle, &o, &o_len);
-    ALOGD("%s: drained %zu bytes (chi xa noi bo)", __func__, o_len);
-}
-
-void sony_dsee_stream_flush(Stream *s) {
-    if (!s) return;
-    std::lock_guard<std::mutex> lock(g_lock);
-    DseeStream *ds = find_stream_locked(s);
-    if (!ds || !ds->handle) return;
-    void *o = nullptr;
-    size_t o_len = 0;
-    drainSonyDseeHx(ds->handle, &o, &o_len);
-    ALOGD("%s: flushed %zu bytes", __func__, o_len);
-}
-
-void sony_dsee_stream_update_devices(Stream *s) {
-    if (!s) return;
-    std::lock_guard<std::mutex> lock(g_lock);
-    DseeStream *ds = find_stream_locked(s);
-    if (!ds) return;
-    struct pal_stream_attributes cur = {};
-    if (s->getStreamAttributes(&cur) == 0 &&
-        memcmp(&cur, &ds->src, sizeof(cur)) != 0) {
-        ds->need_switch = true;
-    }
-}
-
-bool sony_dsee_stream_write(Stream *s, struct pal_buffer *buf,
-                            struct pal_buffer *out) {
-    if (!s || !buf || !buf->buffer || !out) return false;
-    out->buffer = nullptr;
-    out->size = 0;
-
-    bool do_switch = false;
-    struct pal_stream_attributes target_attr = {};
-    {
-        std::lock_guard<std::mutex> lock(g_lock);
-        DseeStream *ds = find_stream_locked(s);
-        if (!g_enabled || !ds || ds->failed) return false;
-        if (!ds->handle) {
-            struct pal_device dev = {};
-            if (is_available_stream(s, &dev, nullptr)) {
-                create_dsee_handle_locked(ds, dev);
-            }
-        }
-        if (!ds->handle) return false;
-        if (ds->need_switch) {
-            do_switch = true;
-            target_attr = ds->dst;
-        }
-    }
-
-    if (do_switch) {
-        bool switched = switch_stream_config(s, target_attr);
-        std::lock_guard<std::mutex> lock(g_lock);
-        DseeStream *ds = find_stream_locked(s);
-        if (!ds) return false;
-        if (switched) {
-            ds->need_switch = false;
-            ds->src = target_attr;
-        } else {
-            ALOGE("%s: switch_stream_config that bai", __func__);
-            ds->failed = true;
-            return false;
-        }
-    }
-
-    std::lock_guard<std::mutex> lock(g_lock);
-    DseeStream *ds = find_stream_locked(s);
-    if (!g_enabled || !ds || !ds->handle || ds->failed) return false;
-
-    const void *in_ptr = buf->buffer + buf->offset;
-    void *o = nullptr;
-    size_t o_len = 0;
-    if (!processSonyDseeHx(ds->handle, in_ptr, buf->size, &o, &o_len)) {
-        ALOGE("%s: processSonyDseeHx loi", __func__);
-        ds->failed = true;
-        return false;
-    }
-
-    *out = *buf;
-    out->buffer = static_cast<uint8_t *>(o);
-    out->size = o_len;
-    out->offset = 0;
-    return true;
-}
-
-uint32_t sony_dsee_stream_get_latency(Stream *s) {
-    if (!is_available_stream(s, nullptr, nullptr)) return 0;
-    std::lock_guard<std::mutex> lock(g_lock);
-    DseeStream *ds = find_stream_locked(s);
-    if (!g_enabled || !ds || !ds->handle || ds->failed) return 0;
-    return kDseeLatencyMs;
 }
 
 #endif /* SONYDSEE_EXT */

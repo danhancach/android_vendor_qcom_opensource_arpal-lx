@@ -170,7 +170,6 @@ cc_library_shared {
         "libtinyalsa",
         "libtinycompress",
         "libutilscallstack",
-        "//vendor/sony/sm8550-common:libsonydseehxwrapper",
     ] + select(soong_config_variable("ANDROID", "target_board_platform"), {
         "kalama": ["libPeripheralStateUtils"],
         default: [],

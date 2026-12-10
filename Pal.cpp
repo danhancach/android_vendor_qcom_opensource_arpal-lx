@@ -391,9 +391,6 @@ int32_t pal_stream_start(pal_stream_handle_t *stream_handle)
         PAL_ERR(LOG_TAG, "stream start failed. status %d", status);
         goto exit;
     }
-#ifdef SONYDSEE_EXT
-    sony_dsee_stream_start(s);
-#endif
 
 exit:
     PAL_INFO(LOG_TAG, "Exit. status %d", status);
@@ -462,30 +459,10 @@ ssize_t pal_stream_write(pal_stream_handle_t *stream_handle, struct pal_buffer *
     }
     PAL_VERBOSE(LOG_TAG, "Enter. Stream handle :%pK", stream_handle);
     s =  reinterpret_cast<Stream *>(stream_handle);
-    {
-        struct pal_buffer *wrBuf = buf;
-#ifdef SONYDSEE_EXT
-        struct pal_buffer dseeBuf;
-        memset(&dseeBuf, 0, sizeof(dseeBuf));
-        bool dseeApplied = sony_dsee_stream_write(s, buf, &dseeBuf);
-        if (dseeApplied) {
-            if (dseeBuf.size == 0) {
-                PAL_VERBOSE(LOG_TAG, "Exit. status %zu", buf->size);
-                return static_cast<ssize_t>(buf->size);
-            }
-            wrBuf = &dseeBuf;
-        }
-#endif
-        status = s->write(wrBuf);
-        if (status < 0) {
-            PAL_ERR(LOG_TAG, "stream write failed status %d", status);
-            return status;
-        }
-#ifdef SONYDSEE_EXT
-        if (dseeApplied) {
-            status = static_cast<int>(buf->size);
-        }
-#endif
+    status = s->write(buf);
+    if (status < 0) {
+        PAL_ERR(LOG_TAG, "stream write failed status %d", status);
+        return status;
     }
     PAL_VERBOSE(LOG_TAG, "Exit. status %d", status);
     return status;
@@ -772,9 +749,6 @@ int32_t pal_stream_drain(pal_stream_handle_t *stream_handle, pal_drain_type_t ty
         PAL_ERR(LOG_TAG, "drain failed with status %d", status);
         return status;
     }
-#ifdef SONYDSEE_EXT
-    sony_dsee_stream_drain(s);
-#endif
 exit:
     PAL_DBG(LOG_TAG, "Exit. status %d", status);
     return status;
@@ -799,9 +773,6 @@ int32_t pal_stream_flush(pal_stream_handle_t *stream_handle)
         PAL_ERR(LOG_TAG, "flush failed with status %d", status);
         return status;
     }
-#ifdef SONYDSEE_EXT
-    sony_dsee_stream_flush(s);
-#endif
 
     PAL_DBG(LOG_TAG, "Exit. status %d", status);
     return status;
@@ -1095,9 +1066,6 @@ int32_t pal_stream_set_device(pal_stream_handle_t *stream_handle,
         PAL_ERR(LOG_TAG, "failed with status %d", status);
         goto exit;
     }
-#ifdef SONYDSEE_EXT
-    sony_dsee_stream_update_devices(s);
-#endif
 
 exit:
     rm->lockActiveStream();
