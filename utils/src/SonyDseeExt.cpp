@@ -6,6 +6,7 @@
 #define LOG_TAG "SonyDSEE"
 
 #include "SonyDseeExt.h"
+#include "SonyWindNrExt.h"
 
 #ifdef SONYDSEE_EXT
 
@@ -366,6 +367,7 @@ int sony_dsee_set_param(void *p) {
             }
         }
     }
+    sony_wind_nr_set_param(p);
     return 0;
 }
 
@@ -419,10 +421,12 @@ int sony_dsee_get_param(void *q, void *r) {
         str_parms_add_str(reply, "audio_playback_effect_supported_apps_user_registed",
                           join_csv_apps(g_user_apps).c_str());
     }
+    sony_wind_nr_get_param(q, r);
     return 0;
 }
 
 void sony_dsee_stream_open(Stream *s, pal_stream_callback cb, uint64_t cookie) {
+    sony_wind_nr_stream_open(s, cb, cookie);
     if (!s) return;
     struct pal_stream_attributes a = {};
     if (s->getStreamAttributes(&a) != 0 || a.direction != PAL_AUDIO_OUTPUT) {
@@ -441,6 +445,7 @@ void sony_dsee_stream_open(Stream *s, pal_stream_callback cb, uint64_t cookie) {
 }
 
 void sony_dsee_stream_close(Stream *s) {
+    sony_wind_nr_stream_close(s);
     if (!s) return;
     std::lock_guard<std::mutex> lock(g_lock);
     for (auto it = g_streams.begin(); it != g_streams.end(); ++it) {

@@ -74,6 +74,8 @@
 #include "PalCommon.h"
 #ifdef SONYDSEE_EXT
 #include "SonyDseeExt.h"
+#include "SonyWindNrExt.h"
+#include "SonyZnrExt.h"
 #endif
 #ifdef SONYCIRRUS_AMP_EXT
 #include "SonyCirrusAmp.h"
@@ -266,6 +268,7 @@ int32_t pal_stream_open(struct pal_stream_attributes *attributes,
 
 #ifdef SONYDSEE_EXT
     sony_dsee_stream_open(s, cb, cookie);
+    sony_znr_stream_open(s);
 #endif
     s->getStreamAttributes(&sAttr);
     notify_concurrent_stream(sAttr.type, sAttr.direction, true);
@@ -313,6 +316,7 @@ int32_t pal_stream_close(pal_stream_handle_t *stream_handle)
     s = reinterpret_cast<Stream *>(stream_handle);
 #ifdef SONYDSEE_EXT
     sony_dsee_stream_close(s);
+    sony_znr_stream_close(s);
 #endif
     s->setCachedState(STREAM_IDLE);
     status = s->close();
@@ -888,6 +892,9 @@ int32_t pal_add_remove_effect(pal_stream_handle_t *stream_handle,
         PAL_ERR(LOG_TAG, "pal_add_effect failed with status %d", status);
         return status;
     }
+#ifdef SONYDSEE_EXT
+    sony_wind_nr_add_remove_effect(s, nullptr, enable);
+#endif
     PAL_DBG(LOG_TAG, "Exit. status %d", status);
     return status;
 
@@ -1112,6 +1119,17 @@ int32_t pal_set_param(uint32_t param_id, void *param_payload,
     }
     if (param_id == 1005) {
         return 0;
+    }
+    /* 1007: HAL gui add/remove effect qua payload 0x18 {stream, effect, enable, pad[7]} */
+    if (param_id == 1007) {
+        if (!param_payload || payload_size < 0x18) return 0;
+        const uint8_t *raw = reinterpret_cast<const uint8_t *>(param_payload);
+        Stream *eff_stream = nullptr;
+        void *eff_handle = nullptr;
+        memcpy(&eff_stream, raw, sizeof(eff_stream));
+        memcpy(&eff_handle, raw + 8, sizeof(eff_handle));
+        bool eff_enable = raw[16] != 0;
+        return sony_wind_nr_add_remove_effect(eff_stream, eff_handle, eff_enable);
     }
 #endif
     int status = 0;

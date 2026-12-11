@@ -39,6 +39,7 @@
 #include "SessionAlsaPcm.h"
 #include "ResourceManager.h"
 #include "Device.h"
+#include "SonyZnrExt.h"
 #include <unistd.h>
 #include <chrono>
 
@@ -959,6 +960,9 @@ int32_t  StreamPCM::read(struct pal_buffer* buf)
         goto exit;
     }
     mStreamMutex.unlock();
+#ifdef SONYDSEE_EXT
+    sony_znr_process(this, buf->buffer, size);
+#endif
     PAL_VERBOSE(LOG_TAG, "Exit. session read successful size - %d", size);
     return size;
 exit :
