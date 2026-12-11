@@ -54,6 +54,7 @@ bool g_enabled = false;
 int32_t g_dsee_active = 0;
 int32_t g_dsee_format = 0;
 int32_t g_dsee_bitrate = 0;
+int32_t g_upscale_rate = 192000;
 uint32_t g_user_id = 0;
 int32_t g_playing_uid = -1;
 std::string g_playing_name;
@@ -68,6 +69,7 @@ std::unordered_map<int32_t, CodecClientInfo> g_codec_clients;
 std::vector<DseeStream *> g_streams;
 
 bool read_dsee_param_file(uint32_t user_id) {
+    g_upscale_rate = 192000;
     char path[128];
     const char *fmts[2] = {kParamFileFmt, kParamFallbackFmt};
     for (const char *fmt : fmts) {
@@ -76,16 +78,22 @@ bool read_dsee_param_file(uint32_t user_id) {
         if (!fp) continue;
         int val = 0;
         int matched = fscanf(fp, "dsee_hx_state:%d", &val);
+        int rate = 0;
+        if (matched == 1 && fscanf(fp, " dsee_upscale_rate:%d", &rate) == 1 &&
+            (rate == 96000 || rate == 192000)) {
+            g_upscale_rate = rate;
+        }
         fclose(fp);
         if (matched == 1) {
-            ALOGI("%s: loaded %s -> %d", __func__, path, val != 0);
+            ALOGI("%s: loaded %s -> state=%d rate=%d", __func__, path, val != 0,
+                  g_upscale_rate);
             return val != 0;
         }
     }
     return false;
 }
 
-void save_dsee_param_file(uint32_t user_id, bool state) {
+void save_dsee_param_file(uint32_t user_id) {
     char path[128];
     snprintf(path, sizeof(path), kParamFileFmt, user_id);
     FILE *fp = fopen(path, "w");
@@ -97,7 +105,8 @@ void save_dsee_param_file(uint32_t user_id, bool state) {
         ALOGW("%s: khong ghi duoc file user %u: %d", __func__, user_id, errno);
         return;
     }
-    fprintf(fp, "dsee_hx_state:%d\n", state ? 1 : 0);
+    fprintf(fp, "dsee_hx_state:%d\n", g_enabled ? 1 : 0);
+    fprintf(fp, "dsee_upscale_rate:%d\n", g_upscale_rate);
     fclose(fp);
 }
 
@@ -298,7 +307,7 @@ int sony_dsee_set_param(void *p) {
             bool next_state = (val != 0);
             if (next_state != g_enabled) {
                 g_enabled = next_state;
-                save_dsee_param_file(g_user_id, g_enabled);
+                save_dsee_param_file(g_user_id);
                 ALOGI("%s: update dsee_data->dsee_hx_state to %d", __func__,
                       g_enabled ? 1 : 0);
             }
@@ -317,6 +326,17 @@ int sony_dsee_set_param(void *p) {
     if (str_parms_get_int(parms, "dsee_hx_bitrate", &val) >= 0) {
         g_dsee_bitrate = val;
         for (DseeStream *ds : g_streams) ds->bitrate = val;
+    }
+    if (str_parms_get_int(parms, "dsee_upscale_rate", &val) >= 0) {
+        if (val == 96000 || val == 192000) {
+            if (g_upscale_rate != val) {
+                g_upscale_rate = val;
+                save_dsee_param_file(g_user_id);
+                ALOGI("%s: dsee_upscale_rate=%d", __func__, g_upscale_rate);
+            }
+        } else {
+            ALOGE("%s: dsee_upscale_rate invalid %d", __func__, val);
+        }
     }
     if (str_parms_get_int(parms, "playing_pkg_uid", &val) >= 0) {
         g_playing_uid = val;
@@ -397,6 +417,9 @@ int sony_dsee_get_param(void *q, void *r) {
     }
     if (str_parms_get_str(query, "dsee_hx_bitrate", val, sizeof(val)) >= 0) {
         str_parms_add_int(reply, "dsee_hx_bitrate", br);
+    }
+    if (str_parms_get_str(query, "dsee_upscale_rate", val, sizeof(val)) >= 0) {
+        str_parms_add_int(reply, "dsee_upscale_rate", g_upscale_rate);
     }
     if (str_parms_get_str(query, "is_dsee_prioritized", val, sizeof(val)) >= 0) {
         str_parms_add_int(reply, "is_dsee_prioritized",
