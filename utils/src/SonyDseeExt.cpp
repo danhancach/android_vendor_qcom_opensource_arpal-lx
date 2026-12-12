@@ -444,12 +444,12 @@ int sony_dsee_get_param(void *q, void *r) {
         str_parms_add_str(reply, "audio_playback_effect_supported_apps_user_registed",
                           join_csv_apps(g_user_apps).c_str());
     }
-    sony_wind_nr_get_param(q, r);
+    sony_wind_nr_get_parameters(q, r);
     return 0;
 }
 
 void sony_dsee_stream_open(Stream *s, pal_stream_callback cb, uint64_t cookie) {
-    sony_wind_nr_stream_open(s, cb, cookie);
+    sony_wind_nr_stream_in_open(s, cb, cookie);
     if (!s) return;
     struct pal_stream_attributes a = {};
     if (s->getStreamAttributes(&a) != 0 || a.direction != PAL_AUDIO_OUTPUT) {
@@ -468,7 +468,7 @@ void sony_dsee_stream_open(Stream *s, pal_stream_callback cb, uint64_t cookie) {
 }
 
 void sony_dsee_stream_close(Stream *s) {
-    sony_wind_nr_stream_close(s);
+    sony_wind_nr_stream_in_close(s);
     if (!s) return;
     std::lock_guard<std::mutex> lock(g_lock);
     for (auto it = g_streams.begin(); it != g_streams.end(); ++it) {
@@ -478,6 +478,56 @@ void sony_dsee_stream_close(Stream *s) {
             return;
         }
     }
+}
+
+/* ---------- 5 symbol mo rong theo dung bo 1VII (state-only) ---------- */
+
+int sony_dsee_stream_get_active(Stream *s) {
+    if (!s) return 0;
+    std::lock_guard<std::mutex> lock(g_lock);
+    DseeStream *ds = find_stream_locked(s);
+    return ds ? ds->active : g_dsee_active;
+}
+
+int sony_dsee_stream_get_bitrate(Stream *s) {
+    if (!s) return 0;
+    std::lock_guard<std::mutex> lock(g_lock);
+    DseeStream *ds = find_stream_locked(s);
+    return ds ? ds->bitrate : g_dsee_bitrate;
+}
+
+int sony_dsee_stream_get_format(Stream *s) {
+    if (!s) return 0;
+    std::lock_guard<std::mutex> lock(g_lock);
+    DseeStream *ds = find_stream_locked(s);
+    return ds ? ds->format : g_dsee_format;
+}
+
+int sony_dsee_stream_get_setting(Stream *s) {
+    /* 1VII: setting cua stream = trang thai dsee_hx_state toan cuc */
+    (void)s;
+    std::lock_guard<std::mutex> lock(g_lock);
+    return g_enabled ? 1 : 0;
+}
+
+int sony_dsee_stream_set_parameters(Stream *s, void *parms) {
+    if (!s || !parms) return -EINVAL;
+    auto *p = static_cast<struct str_parms *>(parms);
+    std::lock_guard<std::mutex> lock(g_lock);
+    DseeStream *ds = find_stream_locked(s);
+    if (!ds) return -ENOENT;
+
+    int val = 0;
+    if (str_parms_get_int(p, "dsee_hx_active", &val) >= 0) {
+        ds->active = val;
+    }
+    if (str_parms_get_int(p, "dsee_hx_format", &val) >= 0) {
+        ds->format = val;
+    }
+    if (str_parms_get_int(p, "dsee_hx_bitrate", &val) >= 0) {
+        ds->bitrate = val;
+    }
+    return 0;
 }
 
 #endif /* SONYDSEE_EXT */

@@ -40,6 +40,15 @@
 #include "ResourceManager.h"
 #include "Device.h"
 #include "SonyZnrExt.h"
+#ifdef SONYFADEIN_EXT
+#include "SonyFadeInExt.h"
+#endif
+#ifdef SONYMISC_EXT
+#include "SonyMiscExt.h"
+#endif
+#ifdef SONY_WIND_NR_EXT
+#include "SonyWindNrExt.h"
+#endif
 #include <unistd.h>
 #include <chrono>
 
@@ -960,8 +969,16 @@ int32_t  StreamPCM::read(struct pal_buffer* buf)
         goto exit;
     }
     mStreamMutex.unlock();
+#ifdef SONY_WIND_NR_EXT
+    /* Dau moi chu ky doc: cap nhat thiet bi neu can truoc khi xu ly DNNR */
+    sony_wind_nr_stream_read_begin(this);
+#endif
 #ifdef SONYDSEE_EXT
     sony_znr_process(this, buf->buffer, size);
+#endif
+#ifdef SONY_WIND_NR_EXT
+    if (sony_wind_nr_stream_in_get_dnnr_active(this))
+        sony_wind_nr_stream_process(this, buf->buffer, size);
 #endif
     PAL_VERBOSE(LOG_TAG, "Exit. session read successful size - %d", size);
     return size;
@@ -1006,6 +1023,19 @@ int32_t StreamPCM::write(struct pal_buffer* buf)
         return size;
     }
 
+#ifdef SONYMISC_EXT
+    if (sony_misc_check_write_skip(this)) {
+        mStreamMutex.unlock();
+        PAL_VERBOSE(LOG_TAG, "skip write for restricted app, size %zu", buf->size);
+        return buf->size;
+    }
+#endif
+#ifdef SONYFADEIN_EXT
+    sony_fade_in_process(buf->buffer, buf->size,
+                         mStreamAttr->out_media_config.ch_info.channels,
+                         mStreamAttr->out_media_config.sample_rate,
+                         mStreamAttr->out_media_config.bit_width);
+#endif
     // we should allow writes to go through in Start/Pause state as well.
     if ((currentState == STREAM_STARTED) ||
         (currentState == STREAM_PAUSED) ) {

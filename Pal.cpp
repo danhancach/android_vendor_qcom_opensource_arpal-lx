@@ -77,6 +77,18 @@
 #include "SonyWindNrExt.h"
 #include "SonyZnrExt.h"
 #endif
+#ifdef SONYFADEIN_EXT
+#include "SonyFadeInExt.h"
+#endif
+#ifdef SONYDOLBY_EXT
+#include "SonyDolbyExt.h"
+#endif
+#ifdef SONYMISC_EXT
+#include "SonyMiscExt.h"
+#endif
+#ifdef SONYMUSICCREATION_EXT
+#include "SonyMusicCreationExt.h"
+#endif
 #ifdef SONYCIRRUS_AMP_EXT
 #include "SonyCirrusAmp.h"
 #endif
@@ -155,6 +167,21 @@ int32_t pal_init(void)
 #ifdef SONYDSEE_EXT
     sony_dsee_init();
 #endif
+#ifdef SONYFADEIN_EXT
+    sony_fade_in_init();
+#endif
+#ifdef SONYDOLBY_EXT
+    sony_dolby_init();
+#endif
+#ifdef SONYMISC_EXT
+    sony_misc_init();
+#endif
+#ifdef SONYMUSICCREATION_EXT
+    sony_music_creation_init();
+#endif
+#ifdef SONY_WIND_NR_EXT
+    sony_wind_nr_init();
+#endif
 #ifdef SONYCIRRUS_AMP_EXT
     /* Nap firmware DSP1 + bat boot switch de loa ngoai co tieng ngay sau boot */
     sony_cirrus_amp_init(ri->getHwSndCard());
@@ -194,6 +221,21 @@ void pal_deinit(void)
     } catch (const std::exception& e) {
         PAL_ERR(LOG_TAG, "ResourceManager::getInstance() failed: %s", e.what());
     }
+#ifdef SONY_WIND_NR_EXT
+    sony_wind_nr_deinit();
+#endif
+#ifdef SONYMUSICCREATION_EXT
+    sony_music_creation_deinit();
+#endif
+#ifdef SONYMISC_EXT
+    sony_misc_deinit();
+#endif
+#ifdef SONYDOLBY_EXT
+    sony_dolby_deinit();
+#endif
+#ifdef SONYFADEIN_EXT
+    sony_fade_in_deinit();
+#endif
 #ifdef SONYDSEE_EXT
     sony_dsee_deinit();
 #endif
@@ -266,11 +308,18 @@ int32_t pal_stream_open(struct pal_stream_attributes *attributes,
         goto exit;
     }
 
+    s->getStreamAttributes(&sAttr);
+
 #ifdef SONYDSEE_EXT
     sony_dsee_stream_open(s, cb, cookie);
     sony_znr_stream_open(s);
 #endif
-    s->getStreamAttributes(&sAttr);
+#ifdef SONYDOLBY_EXT
+    sony_dolby_stream_open(s, cb, cookie);
+#endif
+#ifdef SONYMISC_EXT
+    sony_misc_stream_open(s, sAttr.direction);
+#endif
     notify_concurrent_stream(sAttr.type, sAttr.direction, true);
 
     if (cb)
@@ -314,6 +363,12 @@ int32_t pal_stream_close(pal_stream_handle_t *stream_handle)
     rm->unlockActiveStream();
 
     s = reinterpret_cast<Stream *>(stream_handle);
+#ifdef SONYMISC_EXT
+    sony_misc_stream_close(s);
+#endif
+#ifdef SONYDOLBY_EXT
+    sony_dolby_stream_close(s);
+#endif
 #ifdef SONYDSEE_EXT
     sony_dsee_stream_close(s);
     sony_znr_stream_close(s);
@@ -396,6 +451,33 @@ int32_t pal_stream_start(pal_stream_handle_t *stream_handle)
         goto exit;
     }
 
+#ifdef SONYFADEIN_EXT
+    sony_fade_in_set_mode((int)sAttr.type, sAttr.type == PAL_STREAM_VOICE_CALL);
+#endif
+#ifdef SONYDOLBY_EXT
+    sony_dolby_stream_start(s);
+#endif
+#ifdef SONY_WIND_NR_EXT
+    sony_wind_nr_stream_in_start(s);
+#endif
+
+    {
+        std::vector<std::shared_ptr<Device>> startedDevs;
+        s->getAssociatedDevices(startedDevs);
+        for (auto &dev : startedDevs) {
+            pal_device_id_t devId = (pal_device_id_t)dev->getSndDeviceId();
+#ifdef SONYFADEIN_EXT
+            sony_fade_in_device_start(devId);
+#endif
+#ifdef SONYDOLBY_EXT
+            sony_dolby_device_start(devId);
+#endif
+#ifdef SONYMUSICCREATION_EXT
+            sony_music_creation_device_connect(devId);
+#endif
+        }
+    }
+
 exit:
     PAL_INFO(LOG_TAG, "Exit. status %d", status);
     return status;
@@ -437,6 +519,26 @@ int32_t pal_stream_stop(pal_stream_handle_t *stream_handle)
     rm->unlockActiveStream();
     s->setCachedState(STREAM_STOPPED);
     status = s->stop();
+
+    {
+        std::vector<std::shared_ptr<Device>> stoppedDevs;
+        s->getAssociatedDevices(stoppedDevs);
+        for (auto &dev : stoppedDevs) {
+            pal_device_id_t devId = (pal_device_id_t)dev->getSndDeviceId();
+#ifdef SONYFADEIN_EXT
+            sony_fade_in_device_stop(devId);
+#endif
+#ifdef SONYDOLBY_EXT
+            sony_dolby_device_stop(devId);
+#endif
+#ifdef SONYMUSICCREATION_EXT
+            sony_music_creation_device_disconnect(devId);
+#endif
+        }
+    }
+#ifdef SONY_WIND_NR_EXT
+    sony_wind_nr_stream_in_stop(s);
+#endif
 
     rm->lockActiveStream();
     rm->decreaseStreamUserCounter(s);
@@ -1115,7 +1217,19 @@ int32_t pal_set_param(uint32_t param_id, void *param_payload,
         if (!param_payload || payload_size < sizeof(void *)) return 0;
         void *parms = *reinterpret_cast<void **>(param_payload);
         if (!parms) return 0;
-        return sony_dsee_set_param(parms);
+        int ret = 0;
+#ifdef SONYDOLBY_EXT
+        ret |= sony_dolby_set_param(parms);
+#endif
+#ifdef SONYMISC_EXT
+        ret |= sony_misc_set_param(parms);
+#endif
+#ifdef SONYMUSICCREATION_EXT
+        ret |= sony_music_creation_set_param(parms);
+#endif
+        /* SonyDseeExt goi tiep sony_wind_nr_set_param ben trong */
+        ret |= sony_dsee_set_param(parms);
+        return ret;
     }
     if (param_id == 1005) {
         return 0;
@@ -1163,7 +1277,18 @@ int32_t pal_get_param(uint32_t param_id, void **param_payload,
     if (param_id == 1004) {
         if (!param_payload) return -EINVAL;
         void **p = reinterpret_cast<void **>(param_payload);
-        return sony_dsee_get_param(p[0], p[1]);
+        int ret = 0;
+#ifdef SONYDOLBY_EXT
+        ret |= sony_dolby_get_param(p[0], p[1]);
+#endif
+#ifdef SONYMISC_EXT
+        ret |= sony_misc_get_param(p[0], p[1]);
+#endif
+#ifdef SONYMUSICCREATION_EXT
+        ret |= sony_music_creation_get_param(p[0], p[1]);
+#endif
+        ret |= sony_dsee_get_param(p[0], p[1]);
+        return ret;
     }
 #endif
 
