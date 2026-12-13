@@ -283,6 +283,11 @@ int sony_wind_nr_get_parameters(void *q, void *r) {
     return 0;
 }
 
+bool sony_wind_nr_get_game_enhancer_active(void) {
+    // wsr-debt: ceiling=bien game_enhancer_active dang nam o WindNR, khong dung module upgrade=tach SonyGameEnhancerExt rieng
+    return g_game_enhancer_active;
+}
+
 void sony_wind_nr_stream_in_open(Stream *s, pal_stream_callback /*cb*/, uint64_t /*cookie*/) {
     if (!s) return;
     struct pal_stream_attributes a = {};

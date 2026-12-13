@@ -18,5 +18,10 @@ void sony_znr_stream_open(Stream *s);
 void sony_znr_process(Stream *s, void *buf, int32_t size);
 void sony_znr_stream_close(Stream *s);
 
+/* Vong doi stream input theo 1VII: mo/tao effect, chay, doc dau chu ky, doi thiet bi */
+void sony_znr_stream_in_start(Stream *s);
+void sony_znr_stream_read_begin(Stream *s);
+int sony_znr_update_devices(Stream *s);
+
 #endif /* SONYDSEE_EXT */
 #endif /* SONY_ZNR_EXT_H */

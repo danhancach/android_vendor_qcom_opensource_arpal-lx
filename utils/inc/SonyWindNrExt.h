@@ -48,6 +48,7 @@ int sony_wind_nr_add_remove_effect(Stream *s, void *effect, bool enable);
 
 /* Trang thai */
 bool sony_wind_nr_get_enabled(void);
+bool sony_wind_nr_get_game_enhancer_active(void);
 int sony_wind_nr_stream_in_get_dnnr_active(Stream *s);
 
 #endif /* SONYDSEE_EXT || SONY_WIND_NR_EXT */

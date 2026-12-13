@@ -89,6 +89,12 @@
 #ifdef SONYMUSICCREATION_EXT
 #include "SonyMusicCreationExt.h"
 #endif
+#ifdef SONYGAMEEQ_EXT
+#include "SonyGameEqExt.h"
+#endif
+#ifdef SONY360_EXT
+#include "Sony360AudioExt.h"
+#endif
 #ifdef SONYCIRRUS_AMP_EXT
 #include "SonyCirrusAmp.h"
 #endif
@@ -182,6 +188,12 @@ int32_t pal_init(void)
 #ifdef SONY_WIND_NR_EXT
     sony_wind_nr_init();
 #endif
+#ifdef SONYGAMEEQ_EXT
+    sony_game_eq_init();
+#endif
+#ifdef SONY360_EXT
+    sony_360_audio_init();
+#endif
 #ifdef SONYCIRRUS_AMP_EXT
     /* Nap firmware DSP1 + bat boot switch de loa ngoai co tieng ngay sau boot */
     sony_cirrus_amp_init(ri->getHwSndCard());
@@ -223,6 +235,12 @@ void pal_deinit(void)
     }
 #ifdef SONY_WIND_NR_EXT
     sony_wind_nr_deinit();
+#endif
+#ifdef SONYGAMEEQ_EXT
+    sony_game_eq_deinit();
+#endif
+#ifdef SONY360_EXT
+    sony_360_audio_deinit();
 #endif
 #ifdef SONYMUSICCREATION_EXT
     sony_music_creation_deinit();
@@ -314,6 +332,12 @@ int32_t pal_stream_open(struct pal_stream_attributes *attributes,
     sony_dsee_stream_open(s, cb, cookie);
     sony_znr_stream_open(s);
 #endif
+#ifdef SONYGAMEEQ_EXT
+    sony_game_eq_stream_open(s);
+#endif
+#ifdef SONY360_EXT
+    sony_360_audio_stream_open(s);
+#endif
 #ifdef SONYDOLBY_EXT
     sony_dolby_stream_open(s, cb, cookie);
 #endif
@@ -372,6 +396,12 @@ int32_t pal_stream_close(pal_stream_handle_t *stream_handle)
 #ifdef SONYDSEE_EXT
     sony_dsee_stream_close(s);
     sony_znr_stream_close(s);
+#endif
+#ifdef SONYGAMEEQ_EXT
+    sony_game_eq_stream_close(s);
+#endif
+#ifdef SONY360_EXT
+    sony_360_audio_stream_close(s);
 #endif
     s->setCachedState(STREAM_IDLE);
     status = s->close();
@@ -459,6 +489,12 @@ int32_t pal_stream_start(pal_stream_handle_t *stream_handle)
 #endif
 #ifdef SONY_WIND_NR_EXT
     sony_wind_nr_stream_in_start(s);
+#endif
+#ifdef SONYGAMEEQ_EXT
+    sony_game_eq_stream_start(s);
+#endif
+#ifdef SONY360_EXT
+    sony_360_audio_update_devices(s);
 #endif
 
     {
@@ -1175,6 +1211,10 @@ int32_t pal_stream_set_device(pal_stream_handle_t *stream_handle,
         PAL_ERR(LOG_TAG, "failed with status %d", status);
         goto exit;
     }
+#ifdef SONY360_EXT
+    /* Cap nhat lai mask upmix khi thiet bi ra thay doi */
+    sony_360_audio_update_devices(s);
+#endif
 
 exit:
     rm->lockActiveStream();
@@ -1226,6 +1266,12 @@ int32_t pal_set_param(uint32_t param_id, void *param_payload,
 #endif
 #ifdef SONYMUSICCREATION_EXT
         ret |= sony_music_creation_set_param(parms);
+#endif
+#ifdef SONYGAMEEQ_EXT
+        ret |= sony_game_eq_set_param(parms);
+#endif
+#ifdef SONY360_EXT
+        ret |= sony_360_audio_set_param(parms);
 #endif
         /* SonyDseeExt goi tiep sony_wind_nr_set_param ben trong */
         ret |= sony_dsee_set_param(parms);
@@ -1286,6 +1332,12 @@ int32_t pal_get_param(uint32_t param_id, void **param_payload,
 #endif
 #ifdef SONYMUSICCREATION_EXT
         ret |= sony_music_creation_get_param(p[0], p[1]);
+#endif
+#ifdef SONYGAMEEQ_EXT
+        ret |= sony_game_eq_get_param(p[0], p[1]);
+#endif
+#ifdef SONY360_EXT
+        ret |= sony_360_audio_get_param(p[0], p[1]);
 #endif
         ret |= sony_dsee_get_param(p[0], p[1]);
         return ret;

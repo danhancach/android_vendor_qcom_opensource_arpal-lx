@@ -544,4 +544,76 @@ void sony_znr_stream_close(Stream *s) {
     g_sessions.erase(it);
 }
 
+void sony_znr_stream_in_start(Stream *s) {
+    if (!s) return;
+    /* 1VII: effect ZNR chi duoc tao o stream_in_start, khong tao som o open */
+    int mode = property_get_int32(kPropMode, 0);
+    if (mode < 1) return;
+
+    bool need_create = false;
+    {
+        std::lock_guard<std::mutex> lock(g_lock);
+        auto it = std::find_if(g_sessions.begin(), g_sessions.end(),
+                               [s](const ZnrSession &cur) { return cur.stream == s; });
+        need_create = (it == g_sessions.end()) || (!it->handle);
+    }
+    if (need_create) {
+        /* open lai se tao effect + SET_CONFIG/SET_DEVICE/SET_PARAM/ENABLE */
+        sony_znr_stream_open(s);
+    }
+}
+
+int sony_znr_update_devices(Stream *s) {
+    if (!s) return -EINVAL;
+
+    struct pal_stream_attributes a = {};
+    if (s->getStreamAttributes(&a) != 0 || a.direction != PAL_AUDIO_INPUT) return -EINVAL;
+
+    int devId = -1;
+    std::vector<std::shared_ptr<Device>> devs;
+    if (s->getPalDevices(devs) == 0) {
+        for (const auto &dev : devs) {
+            if (!dev) continue;
+            struct pal_device dattr = {};
+            if (dev->getDeviceAttributes(&dattr, s) != 0) continue;
+            if (dattr.id == PAL_DEVICE_IN_SPEAKER_MIC) {
+                devId = dattr.id;
+                break;
+            }
+            if (devId < 0 || dattr.id == PAL_DEVICE_IN_HANDSET_MIC) {
+                devId = dattr.id;
+            }
+        }
+    }
+    if (devId < 0) return -EINVAL;
+
+    const uint32_t newMask = (devId == PAL_DEVICE_IN_SPEAKER_MIC) ? 0x80000080u : 0x80000004u;
+
+    bool devChanged = false;
+    {
+        std::lock_guard<std::mutex> lock(g_lock);
+        auto it = std::find_if(g_sessions.begin(), g_sessions.end(),
+                               [s](const ZnrSession &cur) { return cur.stream == s; });
+        if (it == g_sessions.end()) return -EINVAL;
+        if (it->devId != devId || it->deviceMask != newMask) {
+            it->devId = devId;
+            it->deviceMask = newMask;
+            devChanged = true;
+            ALOGI("%s: doi thiet bi dev=%d mask=0x%x", __func__, devId, newMask);
+        }
+    }
+
+    /* Doi thiet bi thi phai SET_DEVICE lai cho effect, open lai la gon nhat */
+    if (devChanged) sony_znr_stream_open(s);
+    return 0;
+}
+
+void sony_znr_stream_read_begin(Stream *s) {
+    if (!s) return;
+    /* 1VII: dau moi chu ky doc kiem tra lai thiet bi (rut/cam mic, doi route) */
+    int mode = property_get_int32(kPropMode, 0);
+    if (mode < 1) return;
+    sony_znr_update_devices(s);
+}
+
 #endif /* SONYDSEE_EXT */

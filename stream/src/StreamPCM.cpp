@@ -49,6 +49,9 @@
 #ifdef SONY_WIND_NR_EXT
 #include "SonyWindNrExt.h"
 #endif
+#ifdef SONYGAMEEQ_EXT
+#include "SonyGameEqExt.h"
+#endif
 #include <unistd.h>
 #include <chrono>
 
@@ -974,6 +977,7 @@ int32_t  StreamPCM::read(struct pal_buffer* buf)
     sony_wind_nr_stream_read_begin(this);
 #endif
 #ifdef SONYDSEE_EXT
+    sony_znr_stream_read_begin(this);
     sony_znr_process(this, buf->buffer, size);
 #endif
 #ifdef SONY_WIND_NR_EXT
@@ -1035,6 +1039,10 @@ int32_t StreamPCM::write(struct pal_buffer* buf)
                          mStreamAttr->out_media_config.ch_info.channels,
                          mStreamAttr->out_media_config.sample_rate,
                          mStreamAttr->out_media_config.bit_width);
+#endif
+#ifdef SONYGAMEEQ_EXT
+    /* Game EQ chay in-place tren buffer truoc khi day xuong session */
+    sony_game_eq_stream_pcm_write(this, buf->buffer, buf->size);
 #endif
     // we should allow writes to go through in Start/Pause state as well.
     if ((currentState == STREAM_STARTED) ||

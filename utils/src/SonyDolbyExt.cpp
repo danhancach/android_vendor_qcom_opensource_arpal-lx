@@ -79,6 +79,7 @@ bool g_effect_enabled = false;
 std::string g_focused_app_name;
 int32_t g_focused_app_uid = -1;
 bool g_prioritized = false;
+bool g_game_active = false;  /* game_enhancer_active */
 
 /* Nguon du lieu app uu tien */
 std::vector<std::string> g_xml_apps;
@@ -241,6 +242,7 @@ void sony_dolby_dump(void) {
     ALOGI("dle_ieq_preset=%d", g_ieq_preset);
     ALOGI("dle_den_amount=%d", g_den_amount);
     ALOGI("is_prioritized_app=%d", g_prioritized ? 1 : 0);
+    ALOGI("game_enhancer_active=%d", g_game_active ? 1 : 0);
     ALOGI("focused_app_name: %s", g_focused_app_name.c_str());
     ALOGI("vol_level: %d", g_vol_level);
     ALOGI("latest_gain: 0x%X", g_latest_gain);
@@ -287,6 +289,11 @@ int32_t sony_dolby_get_dap_den_amount(void) {
     return g_den_amount;
 }
 
+int32_t sony_dolby_get_game_eq_enabled(void) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    return g_game_eq_enabled ? 1 : 0;
+}
+
 int sony_dolby_set_param(void *p) {
     if (!p) return 0;
     auto *parms = static_cast<struct str_parms *>(p);
@@ -309,6 +316,10 @@ int sony_dolby_set_param(void *p) {
         if (val >= 0 && val <= 100) {
             g_vol_level = val;
         }
+    }
+
+    if (str_parms_get_int(parms, "game_enhancer_active", &val) >= 0) {
+        g_game_active = (val != 0);
     }
 
     if (str_parms_get_int(parms, "somc_eq_enable", &val) >= 0) {
@@ -404,7 +415,8 @@ int sony_dolby_set_param(void *p) {
      * co the goi nguoc vao Sony duong khac gay deadlock. Chi ghi nhan, apply sau. */
     if (str_parms_get_int(parms, "mspp_linear_gain", &val) >= 0) {
         apply_gain = val;
-        apply = true;
+        // Khi dang o game mode van luu gain de khoi phuc sau nhung khong ap xuong DSP
+        apply = !g_game_active;
         g_latest_gain = val;
         g_latest_gain_valid = true;
     }
@@ -432,7 +444,8 @@ int sony_dolby_get_param(void *q, void *r) {
                           g_codec_name.empty() ? "none" : g_codec_name.c_str());
     }
     if (str_parms_get_str(query, "dle_ds_state", val, sizeof(val)) >= 0) {
-        str_parms_add_str(reply, "dle_ds_state", g_ds_state ? "true" : "false");
+        str_parms_add_str(reply, "dle_ds_state",
+                          (!g_game_active && g_ds_state) ? "true" : "false");
     }
     if (str_parms_get_str(query, "dle_profile", val, sizeof(val)) >= 0) {
         str_parms_add_str(reply, "dle_profile", kProfiles[g_profile]);
@@ -448,7 +461,7 @@ int sony_dolby_get_param(void *q, void *r) {
         str_parms_add_int(reply, "dle_den_amount", g_den_amount);
     }
     if (str_parms_get_str(query, "dolby_enable", val, sizeof(val)) >= 0) {
-        str_parms_add_int(reply, "dolby_enable", g_dolby_enabled ? 1 : 0);
+        str_parms_add_int(reply, "dolby_enable", (!g_game_active && g_dolby_enabled) ? 1 : 0);
     }
     if (str_parms_get_str(query, "somc-audioeffect-enable", val, sizeof(val)) >= 0) {
         str_parms_add_int(reply, "somc-audioeffect-enable", g_effect_enabled ? 1 : 0);
@@ -460,7 +473,7 @@ int sony_dolby_get_param(void *q, void *r) {
         str_parms_add_str(reply, "somc-audioeffect-custom-effect", g_custom_effect.c_str());
     }
     if (str_parms_get_str(query, "is_dolby_prioritized", val, sizeof(val)) >= 0) {
-        str_parms_add_int(reply, "is_dolby_prioritized", g_prioritized ? 1 : 0);
+        str_parms_add_int(reply, "is_dolby_prioritized", (!g_game_active && g_prioritized) ? 1 : 0);
     }
     if (str_parms_get_str(query, "is_game_eq_enabled", val, sizeof(val)) >= 0) {
         str_parms_add_int(reply, "is_game_eq_enabled", g_game_eq_enabled ? 1 : 0);

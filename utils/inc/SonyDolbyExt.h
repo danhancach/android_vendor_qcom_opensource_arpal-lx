@@ -43,5 +43,8 @@ int32_t sony_dolby_get_dap_den_amount(void);
 /* Dang ky ap dung MSPP linear gain cho speaker (duong PAL_PARAM_ID_MSPP_LINEAR_GAIN) */
 int sony_dolby_apply_mspp_gain(int32_t gain);
 
+/* Trang thai cong tac Game EQ (somc_eq_enable) de module khac doc chung */
+int32_t sony_dolby_get_game_eq_enabled(void);
+
 #endif /* SONYDOLBY_EXT */
 #endif /* SONY_DOLBY_EXT_H */

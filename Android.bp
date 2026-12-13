@@ -36,6 +36,8 @@ cc_library_shared {
         "-DSONYMISC_EXT",
         "-DSONYMUSICCREATION_EXT",
         "-DSONY_WIND_NR_EXT",
+        "-DSONYGAMEEQ_EXT",
+        "-DSONY360_EXT",
         "-Wall",
         "-Werror",
         "-Wno-macro-redefined",
@@ -135,6 +137,8 @@ cc_library_shared {
         "utils/src/SonyDolbyExt.cpp",
         "utils/src/SonyMiscExt.cpp",
         "utils/src/SonyMusicCreationExt.cpp",
+        "utils/src/SonyGameEqExt.cpp",
+        "utils/src/Sony360AudioExt.cpp",
     ] + select(soong_config_variable("qtiaudio", "pal_oplus_speaker_protection"), {
         true: [
             "device/src/OplusSpeakerAwinic.cpp",
