@@ -143,6 +143,8 @@ int32_t pal_init(void)
     PAL_DBG(LOG_TAG, "Enter.");
     int32_t ret = 0;
     std::shared_ptr<ResourceManager> ri = NULL;
+    int cirrus_card = -1;
+    bool do_cirrus_init = false;
 
     pal_mutex.lock();
     if (pal_init_ref_cnt++ > 0) {
@@ -195,12 +197,17 @@ int32_t pal_init(void)
     sony_360_audio_init();
 #endif
 #ifdef SONYCIRRUS_AMP_EXT
-    /* Nap firmware DSP1 + bat boot switch de loa ngoai co tieng ngay sau boot */
-    sony_cirrus_amp_init(ri->getHwSndCard());
+    /* Chay init cirrus sau khi nha pal_mutex de tranh deadlock khi phat silence */
+    cirrus_card = ri->getHwSndCard();
+    do_cirrus_init = (ret == 0);
 #endif
 
 exit:
     pal_mutex.unlock();
+#ifdef SONYCIRRUS_AMP_EXT
+    if (do_cirrus_init && cirrus_card >= 0)
+        sony_cirrus_amp_init(cirrus_card);
+#endif
     PAL_DBG(LOG_TAG, "Exit. exit status : %d ", ret);
     return ret;
 }
@@ -256,6 +263,9 @@ void pal_deinit(void)
 #endif
 #ifdef SONYDSEE_EXT
     sony_dsee_deinit();
+#endif
+#ifdef SONYCIRRUS_AMP_EXT
+    sony_cirrus_amp_deinit();
 #endif
     ri->deInitContextManager();
 
@@ -343,6 +353,10 @@ int32_t pal_stream_open(struct pal_stream_attributes *attributes,
 #endif
 #ifdef SONYMISC_EXT
     sony_misc_stream_open(s, sAttr.direction);
+#endif
+#ifdef SONYCIRRUS_AMP_EXT
+    if (sAttr.direction == PAL_AUDIO_OUTPUT)
+        sony_cirrus_amp_check_fatal();
 #endif
     notify_concurrent_stream(sAttr.type, sAttr.direction, true);
 
@@ -1273,6 +1287,9 @@ int32_t pal_set_param(uint32_t param_id, void *param_payload,
 #ifdef SONY360_EXT
         ret |= sony_360_audio_set_param(parms);
 #endif
+#ifdef SONYCIRRUS_AMP_EXT
+        ret |= sony_cirrus_amp_set_param(parms);
+#endif
         /* SonyDseeExt goi tiep sony_wind_nr_set_param ben trong */
         ret |= sony_dsee_set_param(parms);
         return ret;
@@ -1338,6 +1355,9 @@ int32_t pal_get_param(uint32_t param_id, void **param_payload,
 #endif
 #ifdef SONY360_EXT
         ret |= sony_360_audio_get_param(p[0], p[1]);
+#endif
+#ifdef SONYCIRRUS_AMP_EXT
+        ret |= sony_cirrus_amp_get_param(p[0], p[1]);
 #endif
         ret |= sony_dsee_get_param(p[0], p[1]);
         return ret;
